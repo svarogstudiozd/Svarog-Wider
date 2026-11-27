@@ -822,6 +822,10 @@ void SvarogWiderAudioProcessorEditor::paint (juce::Graphics& g)
 
     const int voicePanelH = juce::jmin (voiceArea.getHeight(), getVoiceColumnContentHeight());
 
+    // MUST match resized(): the StereoGraph sits on top, voices below it
+    const int graphH    = juce::jmax (0, voiceArea.getHeight() - voicePanelH - scaled (5));
+    const int voiceTopY = graphH + scaled (5);
+
     auto* lf = dynamic_cast<SvarogLookAndFeel*> (&getLookAndFeel());
     if (lf == nullptr) return;
 
@@ -835,7 +839,9 @@ void SvarogWiderAudioProcessorEditor::paint (juce::Graphics& g)
     drawColumnPanel (originalCol);
     for (int i = 0; i < 4; ++i)
     {
-        auto singleVoiceCol = voiceArea.removeFromLeft (voiceW).withHeight (voicePanelH);
+        auto singleVoiceCol = voiceArea.removeFromLeft (voiceW)
+                                       .withTrimmedTop (voiceTopY)
+                                       .withHeight (voicePanelH);
         drawColumnPanel (singleVoiceCol);
     }
     drawColumnPanel (lowCutCol);
@@ -907,10 +913,10 @@ void SvarogWiderAudioProcessorEditor::resized()
 
     const int voicePanelH = juce::jmin (voiceArea.getHeight(), getVoiceColumnContentHeight());
 
-    // Space below the Voice panels goes to the StereoGraph
-    auto belowVoices = voiceArea.withTrimmedTop (voicePanelH + scaled (5));
-    graph.setBounds (belowVoices.reduced (scaled (2), 0));
-    voiceArea.removeFromBottom (scaled (5));
+    // StereoGraph on top, voice panels below it
+    const int graphH = juce::jmax (0, voiceArea.getHeight() - voicePanelH - scaled (5));
+    graph.setBounds (voiceArea.removeFromTop (graphH).reduced (scaled (2), 0));
+    voiceArea.removeFromTop (scaled (5));
 
     const int colW = voiceW;
     const int headerH = scaled (28);
