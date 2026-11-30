@@ -3,9 +3,244 @@
 // =========================================================
 //  StereoGraph
 // =========================================================
-StereoGraph::StereoGraph (SvarogWiderAudioProcessor& p) : audioProcessor(p)
+StereoGraph::StereoGraph (SvarogWiderAudioProcessor& p) : audioProcessor (p)
 {
-    setInterceptsMouseClicks (false, false);
+    // The graph is now interactive: the voice dots can be dragged to set
+    // their volume and pan directly.
+    setInterceptsMouseClicks (true, false);
+    setMouseCursor (juce::MouseCursor::NormalCursor);
+}
+
+StereoGraph::PlotGeometry StereoGraph::getPlotGeometry() const
+{
+    PlotGeometry geom;
+
+    auto bounds = getLocalBounds().toFloat();
+
+    // Reserve space on the left for the dB ruler
+    geom.rulerArea = bounds.removeFromLeft (32.0f);
+    geom.inner     = bounds.reduced (3.0f);
+
+    // Bottom-centre of the graph is the mono axis
+    geom.centre    = { geom.inner.getCentreX(), geom.inner.getBottom() };
+    geom.spread    = geom.inner.getWidth() * 0.5f;
+    geom.cloudSize = geom.inner.getWidth() * 0.7f;
+
+    // Padded vertical range matching the dB ruler's pixel range
+    geom.plotTop    = geom.inner.getY() + 12.0f;
+    geom.plotBottom = geom.inner.getBottom() - 12.0f;
+
+    return geom;
+}
+
+juce::Point<float> StereoGraph::getDotPosition (const PlotGeometry& geom,
+                                                float pan, float volumeDb) const
+{
+    // Volume maps onto the vertical dB axis (≈ +12 dB at the top, -24 dB at
+    // the bottom) and pan pushes the dot sideways along one of the 45°
+    // diagonals. Both the painting and the dragging code use this single
+    // mapping, so the dot always ends up exactly underneath the mouse.
+    const float volumeNorm = juce::jlimit (0.0f, 1.0f,
+                                           juce::jmap (volumeDb, -24.0f, 12.0f, 0.0f, 1.0f));
+    const float panNorm    = juce::jlimit (-1.0f, 1.0f, pan / 100.0f);
+
+    return { geom.centre.x + panNorm * geom.spread * volumeNorm,
+             juce::jmap (volumeNorm, 0.0f, 1.0f, geom.plotBottom, geom.plotTop) };
+}
+
+juce::Colour StereoGraph::getVoiceColour (int voiceIndex)
+{
+    static const juce::Colour voiceColours[SvarogWiderAudioProcessor::kNumCopies] = {
+        juce::Colour (0xffe04040),   // Red
+        juce::Colour (0xff40c040),   // Green
+        juce::Colour (0xffd0c040),   // Yellow
+        juce::Colour (0xff4080e0)    // Blue
+    };
+
+    return voiceColours[juce::jlimit (0, SvarogWiderAudioProcessor::kNumCopies - 1, voiceIndex)];
+}
+
+std::vector<StereoGraph::VisibleDot> StereoGraph::getVisibleDots() const
+{
+    std::vector<VisibleDot> dots;
+    dots.reserve ((size_t) SvarogWiderAudioProcessor::kNumCopies + 1);
+
+    const auto geom = getPlotGeometry();
+    const auto& apvts = audioProcessor.apvts;
+
+    if (apvts.getRawParameterValue (SvarogWiderAudioProcessor::originalOnId())->load() > 0.5f)
+    {
+        const float volumeDb = apvts.getRawParameterValue (SvarogWiderAudioProcessor::originalVolumeId())->load();
+        dots.push_back ({ -1, getDotPosition (geom, 0.0f, volumeDb) });
+    }
+
+    for (int i = 0; i < SvarogWiderAudioProcessor::kNumCopies; ++i)
+    {
+        const int id = i + 1;
+
+        if (apvts.getRawParameterValue (SvarogWiderAudioProcessor::copyOnId (id))->load() <= 0.5f)
+            continue;
+
+        const float pan      = apvts.getRawParameterValue (SvarogWiderAudioProcessor::copyPanId (id))->load();
+        const float volumeDb = apvts.getRawParameterValue (SvarogWiderAudioProcessor::copyVolumeId (id))->load();
+
+        dots.push_back ({ i, getDotPosition (geom, pan, volumeDb) });
+    }
+
+    return dots;
+}
+
+int StereoGraph::findDotAt (juce::Point<float> position) const
+{
+    int   bestVoice = -2;
+    float bestDist  = kHitRadius;
+
+    for (const auto& dot : getVisibleDots())
+    {
+        const float dist = dot.position.getDistanceFrom (position);
+
+        // "<=" so that dots drawn on top (later in the list) win a tie
+        if (dist <= bestDist)
+        {
+            bestDist  = dist;
+            bestVoice = dot.voice;
+        }
+    }
+
+    return bestVoice;
+}
+
+void StereoGraph::setParameterValue (const juce::String& parameterId, float value)
+{
+    if (auto* param = audioProcessor.apvts.getParameter (parameterId))
+        param->setValueNotifyingHost (param->convertTo0to1 (value));
+}
+
+void StereoGraph::beginGesture (const juce::String& parameterId)
+{
+    if (activeGestureParameters.contains (parameterId))
+        return;
+
+    if (auto* param = audioProcessor.apvts.getParameter (parameterId))
+    {
+        param->beginChangeGesture();
+        activeGestureParameters.add (parameterId);
+    }
+}
+
+void StereoGraph::endGestures()
+{
+    for (const auto& parameterId : activeGestureParameters)
+        if (auto* param = audioProcessor.apvts.getParameter (parameterId))
+            param->endChangeGesture();
+
+    activeGestureParameters.clear();
+}
+
+void StereoGraph::updateDraggedParameters (juce::Point<float> position)
+{
+    const auto geom = getPlotGeometry();
+    const float plotHeight = juce::jmax (1.0f, geom.plotBottom - geom.plotTop);
+
+    // Vertical position → volume, using the same dB range as the ruler
+    const float volumeNorm = juce::jlimit (0.0f, 1.0f, (geom.plotBottom - position.y) / plotHeight);
+    const float volumeDb   = juce::jmap (volumeNorm, 0.0f, 1.0f, -24.0f, 12.0f);
+
+    if (draggedVoice == -1)
+    {
+        // The dry signal has no pan control - it always sits on the mono axis
+        setParameterValue (SvarogWiderAudioProcessor::originalVolumeId(), volumeDb);
+        return;
+    }
+
+    const int id = draggedVoice + 1;
+    setParameterValue (SvarogWiderAudioProcessor::copyVolumeId (id), volumeDb);
+
+    // The dot's horizontal offset is scaled by the volume (see
+    // getDotPosition()), so invert that mapping. Near the bottom of the
+    // graph the dot has almost no horizontal travel left; there, keep the
+    // pan unchanged rather than deriving a wild value from a 1-2 px offset.
+    const float horizontalTravel = geom.spread * volumeNorm;
+
+    if (horizontalTravel > 1.0f)
+    {
+        const float pan = juce::jlimit (-1.0f, 1.0f,
+                                        (position.x - geom.centre.x) / horizontalTravel) * 100.0f;
+        setParameterValue (SvarogWiderAudioProcessor::copyPanId (id), pan);
+    }
+}
+
+void StereoGraph::mouseMove (const juce::MouseEvent& e)
+{
+    const int hit = findDotAt (e.position);
+
+    if (hit != hoveredVoice)
+    {
+        hoveredVoice = hit;
+        repaint();
+    }
+
+    if (hit == -1)      setMouseCursor (juce::MouseCursor::UpDownResizeCursor); // volume only
+    else if (hit >= 0)  setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    else                setMouseCursor (juce::MouseCursor::NormalCursor);
+}
+
+void StereoGraph::mouseExit (const juce::MouseEvent&)
+{
+    if (draggedVoice == -2 && hoveredVoice != -2)
+    {
+        hoveredVoice = -2;
+        repaint();
+    }
+
+    if (draggedVoice == -2)
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+}
+
+void StereoGraph::mouseDown (const juce::MouseEvent& e)
+{
+    const int hit = findDotAt (e.position);
+
+    if (hit == -2)
+    {
+        draggedVoice = -2;
+        return;
+    }
+
+    draggedVoice = hit;
+    hoveredVoice = hit;
+
+    if (draggedVoice == -1)
+    {
+        beginGesture (SvarogWiderAudioProcessor::originalVolumeId());
+    }
+    else
+    {
+        const int id = draggedVoice + 1;
+        beginGesture (SvarogWiderAudioProcessor::copyVolumeId (id));
+        beginGesture (SvarogWiderAudioProcessor::copyPanId (id));
+    }
+
+    repaint();
+}
+
+void StereoGraph::mouseDrag (const juce::MouseEvent& e)
+{
+    if (draggedVoice == -2)
+        return;
+
+    updateDraggedParameters (e.position);
+}
+
+void StereoGraph::mouseUp (const juce::MouseEvent& e)
+{
+    if (draggedVoice == -2)
+        return;
+
+    endGestures();
+    draggedVoice = -2;
+    hoveredVoice = findDotAt (e.position);
+    repaint();
 }
 
 void StereoGraph::paint (juce::Graphics& g)
@@ -16,16 +251,13 @@ void StereoGraph::paint (juce::Graphics& g)
     if (lf) lf->drawWell (g, bounds, Theme::surfaceDeepest);
 
     // Reserve space on the left for the dB ruler
-    auto rulerArea = bounds.removeFromLeft (32.0f);
-    auto inner     = bounds.reduced (3.0f);
-
-    // Bottom-centre of the graph is the mono axis
-    auto centre = juce::Point<float> (inner.getCentreX(), inner.getBottom());
-    float size  = inner.getWidth() * 0.7f;
-
-        // Padded vertical range matching the dB ruler's pixel range
-    float plotTop    = inner.getY() + 12.0f;
-    float plotBottom = inner.getBottom() - 12.0f;
+    const auto geom      = getPlotGeometry();
+    const auto inner     = geom.inner;
+    const auto rulerArea = geom.rulerArea;
+    const auto centre    = geom.centre;
+    const float size       = geom.cloudSize;
+    const float plotTop    = geom.plotTop;
+    const float plotBottom = geom.plotBottom;
 
     // ---- 1. Reference grid (plain 1px lines) ----
     {
@@ -57,8 +289,6 @@ void StereoGraph::paint (juce::Graphics& g)
 
         // 45° diagonals from bottom-centre to top-left and top-right.
         // Inset by 12px to match the dB ruler's pixel range.
-        float plotTop    = inner.getY() + 12.0f;
-        float plotBottom = inner.getBottom() - 12.0f;
 
         // Extend lines 6px past inner.getX() / inner.getRight() so they
         // reach the edge of the dot circles (radius = 6) at max spread.
@@ -184,44 +414,20 @@ void StereoGraph::paint (juce::Graphics& g)
     }
 
     // ---- 4. Voice dots along the 45° lines ----
-    // The dot's path goes from M (top centre) to L or R (bottom corner).
-    // Volume controls how far along the line the dot sits.
-    auto drawDot = [&] (float pan, float volume, float pulseAlpha, juce::Colour color)
+    // Dots are positioned by the same mapping that the mouse dragging code
+    // uses (see getDotPosition()), so a dragged dot always sits exactly
+    // underneath the mouse cursor.
+    auto drawDot = [&] (float pan, float volume, float pulseAlpha,
+                        juce::Colour color, int voiceIndex)
     {
-        // The dot maps to a point that lies on either the left or right
-        // 45° diagonal, starting from M at the top of the graph.
-        //
-        // t = 0   → at M (top centre)
-        // t = 1   → at the bottom left/right corner (near L or R)
-        //
-        // Volume = 0dB  →  t = 0   (dot near M)
-        // Volume = -24dB →  t = 1   (dot at bottom corner)
+        const auto position = getDotPosition (geom, pan, volume);
+        const float x = position.x;
+        const float y = position.y;
 
-        float volNorm = juce::jlimit (0.0f, 1.0f,
-                                       juce::jmap (volume, -24.0f, 12.0f, 0.0f, 1.0f));
-        // At +12dB, clamp to top (t=0). At -24dB, bottom (t=1).
+        const float radius = 6.0f;
+        const bool highlighted = (voiceIndex == hoveredVoice || voiceIndex == draggedVoice);
 
-        float t = volNorm;
-
-        // Pan determines which side of M the dot goes toward.
-        // pan = -100 → full L side; pan = +100 → full R side;
-        // pan = 0    → straight down the centre axis.
-        float panNorm = juce::jlimit (-1.0f, 1.0f, pan / 100.0f);
-
-        // Horizontal extent from M to L/R corner
-        float spread = inner.getWidth() * 0.5f;
-
-        // Y uses the ruler's padded range so the dot's vertical position
-        // matches the grid lines and dB labels exactly.
-        float plotTop    = inner.getY() + 12.0f;
-        float plotBottom = inner.getBottom() - 12.0f;
-
-        float x = centre.x + panNorm * spread * t;
-        float y = juce::jmap (t, 0.0f, 1.0f, plotBottom, plotTop);
-
-        float radius = 6.0f;
-
-         if (pulseAlpha > 0.0f)
+        if (pulseAlpha > 0.0f)
         {
             // Layer 1: innermost, tight core (very bright)
             {
@@ -268,18 +474,18 @@ void StereoGraph::paint (juce::Graphics& g)
         g.fillEllipse (x - radius, y - radius, radius * 2.0f, radius * 2.0f);
         g.setColour (juce::Colours::white.withAlpha (0.8f));
         g.fillEllipse (x - 1.5f, y - 1.5f, 3.0f, 3.0f);
+
+        if (highlighted)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.85f));
+            g.drawEllipse (x - radius - 2.5f, y - radius - 2.5f,
+                           radius * 2.0f + 5.0f, radius * 2.0f + 5.0f, 1.5f);
+        }
     };
 
     bool origOn = audioProcessor.apvts.getRawParameterValue (SvarogWiderAudioProcessor::originalOnId())->load() > 0.5f;
     float origDb = audioProcessor.apvts.getRawParameterValue (SvarogWiderAudioProcessor::originalVolumeId())->load();
-    if (origOn) drawDot (0.0f, origDb, 0.0f, Theme::textPrimary);
-
-    juce::Colour voiceColors[4] = {
-        juce::Colour (0xffe04040),   // Red
-        juce::Colour (0xff40c040),   // Green
-        juce::Colour (0xffd0c040),   // Yellow
-        juce::Colour (0xff4080e0)    // Blue
-    };
+    if (origOn) drawDot (0.0f, origDb, 0.0f, Theme::textPrimary, -1);
 
     for (int i = 0; i < SvarogWiderAudioProcessor::kNumCopies; ++i)
     {
@@ -303,7 +509,7 @@ void StereoGraph::paint (juce::Graphics& g)
         float base = juce::jmin (1.0f, depthScale * 5.0f);   // ramps 0→1 as depth goes 0→33%
         float pulseAlpha = base * (0.55f + 0.45f * lfoNorm);
 
-        drawDot (pan, volDb, pulseAlpha, voiceColors[i]);
+        drawDot (pan, volDb, pulseAlpha, getVoiceColour (i), i);
     }
 
     // ---- 5. Labels ----

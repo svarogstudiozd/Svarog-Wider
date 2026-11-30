@@ -172,14 +172,68 @@ public:
 
 // =========================================================
 //  Stereo graph
+//
+//  Besides drawing the goniometer, the graph doubles as a direct
+//  manipulation surface: the voice dots can be dragged to set the
+//  volume (vertical position) and pan (horizontal offset) of each
+//  voice. The dry "Original" dot can be dragged vertically, as it
+//  has a volume but no pan parameter.
 // =========================================================
 class StereoGraph : public juce::Component
 {
 public:
-    StereoGraph (SvarogWiderAudioProcessor& p);
+    explicit StereoGraph (SvarogWiderAudioProcessor& p);
+
     void paint (juce::Graphics& g) override;
+
+    void mouseMove (const juce::MouseEvent& e) override;
+    void mouseExit (const juce::MouseEvent& e) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp   (const juce::MouseEvent& e) override;
+
 private:
+    struct PlotGeometry
+    {
+        juce::Rectangle<float> inner;
+        juce::Rectangle<float> rulerArea;
+        juce::Point<float>     centre;
+        float spread     = 0.0f;
+        float cloudSize  = 0.0f;
+        float plotTop    = 0.0f;
+        float plotBottom = 0.0f;
+    };
+
+    struct VisibleDot
+    {
+        int voice = -2;                  // -1 = Original, 0 .. kNumCopies-1 = voices
+        juce::Point<float> position;
+    };
+
+    PlotGeometry getPlotGeometry() const;
+
+    juce::Point<float> getDotPosition (const PlotGeometry& geometry,
+                                       float pan, float volumeDb) const;
+
+    std::vector<VisibleDot> getVisibleDots() const;
+    int  findDotAt (juce::Point<float> position) const;
+    void updateDraggedParameters (juce::Point<float> position);
+
+    void setParameterValue (const juce::String& parameterId, float value);
+    void beginGesture (const juce::String& parameterId);
+    void endGestures();
+
+    static juce::Colour getVoiceColour (int voiceIndex);
+
     SvarogWiderAudioProcessor& audioProcessor;
+
+    int hoveredVoice = -2;               // -2 = none
+    int draggedVoice = -2;               // -2 = none
+    juce::StringArray activeGestureParameters;
+
+    static constexpr float kHitRadius = 14.0f;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StereoGraph)
 };
 
 // =========================================================
