@@ -30,6 +30,9 @@ void LevelMeterComponent::timerCallback()
 
     for (int ch = 0; ch < LevelMeterSource::numChannels; ++ch)
     {
+        if (source->consumeClip (ch))
+            clipLatched[ch] = true;
+
         const float rmsDb  = dbFromLinear (source->getRmsLinear (ch));
         const float peakDb = dbFromLinear (source->getPeakLinear (ch));
 
@@ -61,6 +64,27 @@ void LevelMeterComponent::timerCallback()
     {
         if (heldPeakCountdown > 0) --heldPeakCountdown;
         else heldPeakDb = juce::jmax (maxPeakDb, heldPeakDb - 0.3f);
+    }
+
+    repaint();
+}
+
+void LevelMeterComponent::mouseDown (const juce::MouseEvent&)
+{
+    bool wasClipping = false;
+
+    for (auto& latched : clipLatched)
+    {
+        wasClipping |= latched;
+        latched = false;
+    }
+
+    // Clear the clipped peak readout too, so the click fully resets the
+    // over state instead of leaving a red "+" number behind.
+    if (wasClipping)
+    {
+        heldPeakDb = -100.0f;
+        heldPeakCountdown = 0;
     }
 
     repaint();
@@ -176,6 +200,9 @@ void LevelMeterComponent::paint (juce::Graphics& g)
     const float barGap = 2.0f;
     const float barWidth = (barArea.getWidth() - barGap * (float) (numChans - 1)) / (float) numChans;
 
+    // The numeric readout shows '+' and turns red whenever the held peak is
+    // above 0 dB. Overs are also latched per channel and drawn as a thin red
+    // line at the very top of each bar until the meter is clicked.
     {
         g.setColour (Theme::textSecondary);
         g.setFont (juce::Font (juce::FontOptions (SvarogLookAndFeel::getInterRegular()).withHeight (11.0f)));
@@ -234,13 +261,29 @@ void LevelMeterComponent::paint (juce::Graphics& g)
             g.setColour (Theme::greyLight);
             g.fillRect (bar.getX(), y - 0.5f, bar.getWidth(), 1.5f);
         }
+
+        if (clipLatched[ch])
+        {
+            // Pinned to the top of the bar (above the peak-hold line) and
+            // held until the user clicks the meter to reset it.
+            g.setColour (Theme::accentRedBright);
+            g.fillRoundedRectangle (bar.getX(), bar.getY(),
+                                    bar.getWidth(), 2.0f, 1.0f);
+        }
     }
 
     {
         const bool isSilent = heldPeakDb <= minDb + 0.5f;
-        g.setColour (isSilent ? Theme::textFaint : Theme::greyLight);
+        const bool readoutClipping = heldPeakDb > 0.0f;
+
+        g.setColour (isSilent ? Theme::textFaint
+                              : (readoutClipping ? Theme::accentRedBright : Theme::greyLight));
         g.setFont (juce::Font (juce::FontOptions (SvarogLookAndFeel::getInterBold()).withHeight (13.0f)));
-        const juce::String txt = isSilent ? juce::String ("--") : juce::String (heldPeakDb, 1);
+
+        juce::String txt = isSilent ? juce::String ("--") : juce::String (heldPeakDb, 1);
+        if (readoutClipping)
+            txt = juce::String ("+") + txt;
+
         g.drawFittedText (txt, valueStrip.toNearestInt(), juce::Justification::centred, 1);
     }
 

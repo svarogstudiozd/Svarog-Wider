@@ -55,52 +55,13 @@ public:
     LevelMeterSource& getInputMeterSource()  { return inputMeterSource; }
     LevelMeterSource& getOutputMeterSource() { return outputMeterSource; }
 
-        // --- Statistics for the custom glow graph ---
-    //
-    //  The graph draws two glowing vertical streaks: the dry signal (white)
-    //  and the four voices summed together (red). Each streak needs the
-    //  smoothed level of both channels plus the amount of left/right
-    //  difference, which drives the glow width.
-    struct GraphReadings
-    {
-        float left  = 0.0f;   // smoothed RMS, left channel
-        float right = 0.0f;   // smoothed RMS, right channel
-        float diff  = 0.0f;   // smoothed RMS of (L - R)
-    };
-
-    GraphReadings getOriginalGraphReadings() const
-    {
-        return { originalGraph.levelL.load(),
-                 originalGraph.levelR.load(),
-                 originalGraph.levelDiff.load() };
-    }
-
-    GraphReadings getVoiceGraphReadings() const
-    {
-        return { voicesGraph.levelL.load(),
-                 voicesGraph.levelR.load(),
-                 voicesGraph.levelDiff.load() };
-    }
+        static constexpr int getGonioSize() { return kGonioSize; }
+    int getGonioWritePos() const { return gonioWritePos.load(); }
+    float getGonioL (int i) const { return gonioL[i]; }
+    float getGonioR (int i) const { return gonioR[i]; }
 
 private:
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
-
-    struct SignalStats
-    {
-        void reset()
-        {
-            levelL.store (0.0f);
-            levelR.store (0.0f);
-            levelDiff.store (0.0f);
-        }
-
-        std::atomic<float> levelL { 0.0f };
-        std::atomic<float> levelR { 0.0f };
-        std::atomic<float> levelDiff { 0.0f };
-    };
-
-    void storeGraphStats (SignalStats& stats, float rmsL, float rmsR,
-                          float rmsDiff, float blockSeconds);
 
 struct PitchShifter
     {
@@ -125,9 +86,11 @@ struct PitchShifter
     LevelMeterSource inputMeterSource;
     LevelMeterSource outputMeterSource;
 
-        // --- Graph statistics ---
-    SignalStats originalGraph;
-    SignalStats voicesGraph;
+        // --- Goniometer ring buffer ---
+    static constexpr int kGonioSize = 4096;
+    std::atomic<int> gonioWritePos { 0 };
+    float gonioL[kGonioSize] { 0.0f };
+    float gonioR[kGonioSize] { 0.0f };
 
     double currentSampleRate = 44100.0;
     float  lastLowCutHz      = -1.0f;

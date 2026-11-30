@@ -24,6 +24,7 @@ StereoGraph::PlotGeometry StereoGraph::getPlotGeometry() const
     // Bottom-centre of the graph is the mono axis
     geom.centre    = { geom.inner.getCentreX(), geom.inner.getBottom() };
     geom.spread    = geom.inner.getWidth() * 0.5f;
+    geom.cloudSize = geom.inner.getWidth() * 0.7f;
 
     // Padded vertical range matching the dB ruler's pixel range
     geom.plotTop    = geom.inner.getY() + 12.0f;
@@ -254,6 +255,7 @@ void StereoGraph::paint (juce::Graphics& g)
     const auto inner     = geom.inner;
     const auto rulerArea = geom.rulerArea;
     const auto centre    = geom.centre;
+    const float size       = geom.cloudSize;
     const float plotTop    = geom.plotTop;
     const float plotBottom = geom.plotBottom;
 
@@ -327,161 +329,88 @@ void StereoGraph::paint (juce::Graphics& g)
         }
     }
 
-    // ---- 3. Custom glow graph ----
-    //
-    //  Two vertical streaks grow upwards from the mono axis:
-    //    * white - the dry input signal
-    //    * red   - all four voices summed together
-    //
-    //  The height follows the signal level, the width follows the amount of
-    //  left/right difference (stereo width / pan spread), and each side of
-    //  the streak gets its own intensity from that channel's level.
+    // ---- 3. Goniometer hazy cloud ----
     {
-        const juce::Graphics::ScopedSaveState saveState (g);
-        g.reduceClipRegion (inner.toNearestInt());
+        const int bufSize = SvarogWiderAudioProcessor::getGonioSize();
+        const int wp = audioProcessor.getGonioWritePos();
 
-        const auto& apvts = audioProcessor.apvts;
+        struct PointData { float x, y, sx, sy, dist; };
+        std::vector<PointData> points;
+        points.reserve (bufSize);
 
-        // How far apart the active voices are panned, normalised to 0..1.
-        float minPan = 1.0e9f, maxPan = -1.0e9f;
-        bool  anyVoice = false;
+        float density = 0.0f;
 
-        for (int i = 0; i < SvarogWiderAudioProcessor::kNumCopies; ++i)
+        for (int i = 0; i < bufSize; ++i)
         {
-            const int id = i + 1;
+            int idx = (wp + i) & (bufSize - 1);
+            float l = audioProcessor.getGonioL (idx);
+            float r = audioProcessor.getGonioR (idx);
 
-            if (apvts.getRawParameterValue (SvarogWiderAudioProcessor::copyOnId (id))->load() <= 0.5f)
-                continue;
+            float x = (r - l) * 0.7071f;  
+            float y = (l + r) * 0.7071f;
 
-            const float pan = apvts.getRawParameterValue (SvarogWiderAudioProcessor::copyPanId (id))->load();
-            minPan = juce::jmin (minPan, pan);
-            maxPan = juce::jmax (maxPan, pan);
-            anyVoice = true;
+            float mag = std::abs (x) + std::abs (y);
+            if (mag < 0.001f) continue;
+
+            float px = centre.x + x * size;
+            float py = centre.y - y * size;
+
+            if (inner.contains (px, py))
+            {
+                float dist = std::sqrt (x * x + y * y);
+                points.push_back ({ x, y, px, py, dist });
+            }
         }
 
-        const float panSpread = anyVoice
-                                    ? juce::jlimit (0.0f, 1.0f, (maxPan - minPan) / 200.0f)
-                                    : 0.0f;
+        density = juce::jlimit (0.0f, 1.0f, (float) points.size() / (float) bufSize);
 
-        auto drawGlow = [&] (juce::Colour colour,
-                             float levelL, float levelR, float levelDiff,
-                             float extraWidth)
+        if (! points.empty() && density > 0.01f)
         {
-            const float maxSide = juce::jmax (levelL, levelR);
-
-            if (maxSide < 1.0e-5f)
-                return;
-
-            // Loudness -> height, mapped in dB so quiet material stays small.
-            const float level   = std::sqrt (0.5f * (levelL * levelL + levelR * levelR));
-            const float levelDb = juce::Decibels::gainToDecibels (level, -60.0f);
-            float levelNorm     = juce::jlimit (0.0f, 1.0f, (levelDb + 54.0f) / 51.0f);
-            levelNorm           = std::pow (levelNorm, 0.85f);
-
-            if (levelNorm < 0.01f)
-                return;
-
-            // Left/right difference -> width. Hard-panned material reaches 1,
-            // correlated/mono material stays narrow.
-            const float diffRatio = juce::jlimit (0.0f, 1.0f, levelDiff / maxSide);
-            const float widthNorm = juce::jlimit (0.0f, 1.0f,
-                                                  juce::jmax (diffRatio, extraWidth));
-
-            // Per-side intensity from the balance between the channels.
-            const float sideNormL = juce::jlimit (0.0f, 1.0f, levelL / maxSide);
-            const float sideNormR = juce::jlimit (0.0f, 1.0f, levelR / maxSide);
-            const float sideAlphaL = 0.15f + 0.85f * sideNormL;
-            const float sideAlphaR = 0.15f + 0.85f * sideNormR;
-
-            // Wider images and bigger left/right differences glow brighter.
-            const float diffBoost    = 0.55f + 0.45f * widthNorm;
-            const float overallAlpha = levelNorm * diffBoost;
-
-            const float height = levelNorm * (geom.plotBottom - geom.plotTop);
-
-            if (height < 1.0f)
-                return;
-
-            const float tipY = geom.plotBottom - height;
-
-            const float maxGlowHalf = juce::jmin (geom.inner.getWidth() * 0.32f, 150.0f);
-            const float glowHalf    = juce::jmap (widthNorm, 0.0f, 1.0f, 2.0f, maxGlowHalf);
-
-            // Bright core: a thin vertical line that fades towards its tip.
-            // Each half carries its own channel's intensity.
-            const float coreHalf = juce::jmax (1.0f, glowHalf * 0.08f + 0.9f);
-
-            auto fillCoreHalf = [&] (float x0, float x1, float sideAlpha)
+            // --- 3a. Radial bloom from mono axis ---
             {
-                juce::ColourGradient grad (
-                    colour.withAlpha (juce::jlimit (0.0f, 1.0f, 0.95f * overallAlpha * sideAlpha)),
-                    (x0 + x1) * 0.5f, geom.plotBottom,
+                juce::ColourGradient bloom (
+                    Theme::accentRedBright.withAlpha (0.35f * density),
+                    centre.x, centre.y,
                     juce::Colours::transparentBlack,
-                    (x0 + x1) * 0.5f, tipY, false);
-                grad.addColour (0.35f, colour.withAlpha (juce::jlimit (0.0f, 1.0f,
-                                                                       0.45f * overallAlpha * sideAlpha)));
-                g.setGradientFill (grad);
-                g.fillRect (juce::Rectangle<float> (x0, tipY, x1 - x0, height));
-            };
+                    centre.x, centre.y - inner.getWidth() * 0.5f,
+                    false);
+                bloom.addColour (0.4f, Theme::accentRedBright.withAlpha (0.18f * density));
+                bloom.addColour (0.75f, Theme::accentRedBright.withAlpha (0.06f * density));
+                bloom.addColour (1.0f, juce::Colours::transparentBlack);
 
-            // Wide soft glow. Drawn as thin horizontal bands so the vertical
-            // fade and the per-side intensity combine in a single pass.
-            const float outerHalf = glowHalf * 1.15f + 1.0f;
-            const float leftX     = centre.x - outerHalf;
-            const float span      = outerHalf * 2.0f;
-
-            const int steps    = juce::jmax (8, (int) std::ceil (height / 2.0f));
-            const int numStops = 12;
-
-            for (int s = 0; s < steps; ++s)
-            {
-                const float t0 = (float) s / (float) steps;
-                const float t1 = (float) (s + 1) / (float) steps;
-                const float env = std::pow (1.0f - 0.5f * (t0 + t1), 1.45f);
-
-                if (env < 0.002f)
-                    continue;
-
-                const float yTop    = geom.plotBottom - t1 * height;
-                const float yBottom = geom.plotBottom - t0 * height;
-
-                juce::ColourGradient grad (colour.withAlpha (0.0f), leftX, yBottom,
-                                           colour.withAlpha (0.0f), leftX + span, yBottom, false);
-
-                for (int k = 1; k < numStops; ++k)
-                {
-                    const float f = (float) k / (float) numStops;
-                    const float dx = (f - 0.5f) * span;
-                    const float sideAlpha = dx < 0.0f ? sideAlphaL : sideAlphaR;
-                    const float dist = std::abs (dx) / juce::jmax (1.0f, glowHalf);
-                    const float falloff = std::exp (-dist * dist * 2.31f);
-                    const float a = overallAlpha * sideAlpha * falloff * env * 0.55f;
-
-                    grad.addColour (f, colour.withAlpha (juce::jlimit (0.0f, 1.0f, a)));
-                }
-
-                g.setGradientFill (grad);
-                g.fillRect (juce::Rectangle<float> (leftX, yTop, span, yBottom - yTop));
+                g.setGradientFill (bloom);
+                g.fillRect (inner);
             }
 
-            // Bright core on top of the soft glow.
-            fillCoreHalf (centre.x - coreHalf, centre.x, sideAlphaL);
-            fillCoreHalf (centre.x, centre.x + coreHalf, sideAlphaR);
+            // --- 3b. Widest outer haze ---
+            g.setColour (Theme::accentRedBright.withAlpha (0.02f * (0.5f + density)));
+            for (auto& p : points)
+                g.fillEllipse (p.sx - 4.0f, p.sy - 4.0f, 8.0f, 8.0f);
 
-        };
+            // --- 3c. Medium glow ring ---
+            g.setColour (Theme::accentRedBright.withAlpha (0.05f * (0.5f + density)));
+            for (auto& p : points)
+                g.fillEllipse (p.sx - 2.2f, p.sy - 2.2f, 4.4f, 4.4f);
 
-        const auto originalReadings = audioProcessor.getOriginalGraphReadings();
-        const auto voiceReadings    = audioProcessor.getVoiceGraphReadings();
+            // --- 3d. Main cloud ---
+            for (auto& p : points)
+            {
+                float falloff = juce::jlimit (0.0f, 1.0f, 1.0f - p.dist * 1.15f);
+                falloff = std::pow (falloff, 0.65f);
+                float alpha = falloff * (0.55f + density * 0.35f);
 
-        // Voices first, so the (brighter, narrower) original sits on top of
-        // the red halo instead of being covered by it.
-        drawGlow (Theme::accentRedBright,
-                  voiceReadings.left, voiceReadings.right, voiceReadings.diff,
-                  panSpread * 0.9f);
+                g.setColour (Theme::accentRedBright.withAlpha (alpha));
+                g.fillEllipse (p.sx - 0.75f, p.sy - 0.75f, 1.5f, 1.5f);
+            }
 
-        drawGlow (juce::Colours::white,
-                  originalReadings.left, originalReadings.right, originalReadings.diff,
-                  0.0f);
+            // --- 3e. White core ---
+            g.setColour (juce::Colours::white.withAlpha (0.15f + density * 0.35f));
+            for (auto& p : points)
+            {
+                if (p.dist < 0.08f)
+                    g.fillEllipse (p.sx - 0.6f, p.sy - 0.6f, 1.2f, 1.2f);
+            }
+        }
     }
 
     // ---- 4. Voice dots along the 45° lines ----

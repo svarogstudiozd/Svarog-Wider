@@ -11,6 +11,7 @@ public:
     ~LevelMeterComponent() override;
 
     void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
 
     void setSource (LevelMeterSource* newSource) { source = newSource; }
     void setLabel (const juce::String& newLabel) { bottomLabel = newLabel; repaint(); }
@@ -26,6 +27,10 @@ private:
 
     float heldPeakDb = -100.0f;
     int   heldPeakCountdown = 0;
+
+    // Latched per channel: set when an over is seen, cleared by clicking
+    // the meter. Drawn as a thin red line at the very top of each bar.
+    bool  clipLatched[LevelMeterSource::numChannels] { false, false };
 
     juce::String bottomLabel { "IN" };
 
