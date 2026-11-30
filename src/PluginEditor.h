@@ -199,7 +199,6 @@ private:
         juce::Rectangle<float> rulerArea;
         juce::Point<float>     centre;
         float spread     = 0.0f;
-        float cloudSize  = 0.0f;
         float plotTop    = 0.0f;
         float plotBottom = 0.0f;
     };

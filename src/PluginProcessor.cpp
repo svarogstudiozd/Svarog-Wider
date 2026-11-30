@@ -118,6 +118,25 @@ float SvarogWiderAudioProcessor::getCopyLfoValue (int copyIndex) const
     return 0.0f;
 }
 
+void SvarogWiderAudioProcessor::storeGraphStats (SignalStats& stats,
+                                                 float rmsL, float rmsR,
+                                                 float rmsDiff, float blockSeconds)
+{
+    // Fast attack, slower release so the glow follows transients immediately
+    // but settles back smoothly.
+    auto smooth = [] (std::atomic<float>& value, float target, float seconds)
+    {
+        const float current = value.load();
+        const float tau     = target > current ? 0.03f : 0.16f;
+        const float coeff   = 1.0f - std::exp (-seconds / tau);
+        value.store (current + coeff * (target - current));
+    };
+
+    smooth (stats.levelL,    rmsL,     blockSeconds);
+    smooth (stats.levelR,    rmsR,     blockSeconds);
+    smooth (stats.levelDiff, rmsDiff,  blockSeconds);
+}
+
 void SvarogWiderAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
@@ -151,6 +170,9 @@ for (int ch = 0; ch < kMaxChannels; ++ch)
 
     inputMeterSource.reset();
     outputMeterSource.reset();
+
+    originalGraph.reset();
+    voicesGraph.reset();
 }
 
 void SvarogWiderAudioProcessor::releaseResources()
@@ -368,6 +390,53 @@ for (int c = 0; c < kNumCopies; ++c)
         copy.lfoPhase.store (currentLfoPhase);
     }
 
+    // --- Signal statistics for the custom glow graph ---
+    // The dry signal is analysed before the buffer is replaced by the mix,
+    // and the voices are recovered by subtracting the dry contribution from
+    // the scratch mix (which contains the dry signal plus every voice).
+    {
+        const float* inL  = buffer.getReadPointer (0);
+        const float* inR  = (numChannels > 1) ? buffer.getReadPointer (1) : inL;
+        const float* mixL = scratchBuffer.getReadPointer (0);
+        const float* mixR = (numChannels > 1) ? scratchBuffer.getReadPointer (1) : mixL;
+
+        float origL = 0.0f, origR = 0.0f, origDiff = 0.0f;
+        float voiceL = 0.0f, voiceR = 0.0f, voiceDiff = 0.0f;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float oL = inL[i] * originalGain;
+            const float oR = inR[i] * originalGain;
+
+            const float vL = mixL[i] - oL;
+            const float vR = mixR[i] - oR;
+
+            origL    += oL * oL;
+            origR    += oR * oR;
+            origDiff += (oL - oR) * (oL - oR);
+
+            voiceL    += vL * vL;
+            voiceR    += vR * vR;
+            voiceDiff += (vL - vR) * (vL - vR);
+        }
+
+        const float inv          = 1.0f / static_cast<float> (numSamples);
+        const float blockSeconds = static_cast<float> (numSamples)
+                                 / static_cast<float> (currentSampleRate);
+
+        storeGraphStats (originalGraph,
+                         std::sqrt (origL * inv),
+                         std::sqrt (origR * inv),
+                         std::sqrt (origDiff * inv),
+                         blockSeconds);
+
+        storeGraphStats (voicesGraph,
+                         std::sqrt (voiceL * inv),
+                         std::sqrt (voiceR * inv),
+                         std::sqrt (voiceDiff * inv),
+                         blockSeconds);
+    }
+
     for (int ch = 0; ch < numChannels; ++ch)
         buffer.copyFrom (ch, 0, scratchBuffer, ch, 0, numSamples);
 
@@ -394,23 +463,6 @@ for (int c = 0; c < kNumCopies; ++c)
         // Smooth it so the meter doesn't jitter
         float current = stereoCorrelation.load();
         stereoCorrelation.store (current * 0.85f + correlation * 0.15f);
-    }
-
-    // --- Fill the goniometer ring buffer ---
-    if (numChannels >= 2)
-    {
-        const auto* left  = buffer.getReadPointer (0);
-        const auto* right = buffer.getReadPointer (1);
-        int wp = gonioWritePos.load();
-
-        for (int i = 0; i < numSamples; ++i)
-        {
-            gonioL[wp] = left[i];
-            gonioR[wp] = right[i];
-            wp = (wp + 1) & (kGonioSize - 1);
-        }
-
-        gonioWritePos.store (wp);
     }
 
         // Apply master output gain
