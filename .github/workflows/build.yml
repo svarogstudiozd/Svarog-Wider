@@ -1,8 +1,10 @@
 name: Build Plugins
 
-# Builds the macOS (AU + VST3) and Windows (VST3) binaries.
+# Builds the macOS (VST3 + AU) and Windows (VST3) binaries.
 # - Every push / pull request produces downloadable artifacts.
-# - Pushing a tag like `v0.1.0` also attaches the zips to a GitHub Release.
+# - macOS ships as a single installer package (.pkg) that installs both the
+#   VST3 and the AU; Windows ships as a zip.
+# - Pushing a tag like `v0.1.0` also attaches those files to a GitHub Release.
 
 on:
   push:
@@ -23,10 +25,11 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # macOS: universal (arm64 + x86_64) AU and VST3 bundles
+  # macOS: one installer package that installs the universal (arm64 + x86_64)
+  # VST3 and AU bundles into the system plug-in folders
   # ---------------------------------------------------------------------------
   macos:
-    name: macOS (AU + VST3)
+    name: macOS (VST3 + AU installer)
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -65,16 +68,35 @@ jobs:
           lipo -info "$ARTEFACTS/VST3/Svarog Wider.vst3/Contents/MacOS/Svarog Wider"
           lipo -info "$ARTEFACTS/AU/Svarog Wider.component/Contents/MacOS/Svarog Wider"
 
-          mkdir -p dist
+          # The project version from CMakeLists.txt is the package version.
+          VERSION=$(sed -n 's/^[[:space:]]*VERSION[[:space:]]\{1,\}\([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -n 1)
+          if [ -z "$VERSION" ]; then
+            echo "error: could not read the project version from CMakeLists.txt" >&2
+            exit 1
+          fi
+          echo "Packaging version $VERSION"
 
-          # `ditto` keeps the bundle structure (Contents/MacOS/...) intact and
-          # `--norsrc` drops extended attributes so the zip stays clean.
-          ditto -c -k --norsrc --keepParent \
-            "$ARTEFACTS/VST3/Svarog Wider.vst3" \
-            "dist/Svarog-Wider-macOS-VST3.zip"
-          ditto -c -k --norsrc --keepParent \
-            "$ARTEFACTS/AU/Svarog Wider.component" \
-            "dist/Svarog-Wider-macOS-AU.zip"
+          # One installer for both formats: VST3 lands in
+          # /Library/Audio/Plug-Ins/VST3 and the AU in
+          # /Library/Audio/Plug-Ins/Components, so nothing has to be copied by
+          # hand and the two formats can never end up out of step.
+          mkdir -p dist
+          scripts/make-macos-installer.sh "$ARTEFACTS" "$VERSION" "dist/Svarog-Wider-macOS.pkg"
+
+          # Prove the package installs both plug-ins, in the folders hosts scan.
+          # (`pkgutil --expand-full` insists on a destination that doesn't exist.)
+          EXPAND_ROOT=$(mktemp -d)
+          pkgutil --expand-full "dist/Svarog-Wider-macOS.pkg" "$EXPAND_ROOT/pkg"
+          for expected in \
+            "Svarog-Wider-VST3.pkg/Payload/Library/Audio/Plug-Ins/VST3/Svarog Wider.vst3" \
+            "Svarog-Wider-AU.pkg/Payload/Library/Audio/Plug-Ins/Components/Svarog Wider.component"; do
+            if [ ! -d "$EXPAND_ROOT/pkg/$expected" ]; then
+              echo "error: $expected is missing from the installer package" >&2
+              exit 1
+            fi
+            echo "package installs: ${expected#*/Payload/}"
+          done
+          rm -rf "$EXPAND_ROOT"
 
           ls -lh dist
 
@@ -82,7 +104,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Svarog-Wider-macOS
-          path: dist/*.zip
+          path: dist/*.pkg
           if-no-files-found: error
           retention-days: 30
 
@@ -157,5 +179,7 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.zip
+          files: |
+            dist/*.pkg
+            dist/*.zip
           generate_release_notes: true
