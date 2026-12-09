@@ -2,7 +2,7 @@
 
 Stereo widening plug-in built with [JUCE 8](https://juce.com).
 
-![Svarog Wider plug-in interface](assets/svarog-wider-screen-1.png)
+![Svarog Wider plug-in interface](assets/svarog-wider-screen-2.png)
 
 ## Downloading builds
 
