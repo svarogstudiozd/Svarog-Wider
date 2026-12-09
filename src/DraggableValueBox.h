@@ -30,6 +30,7 @@ public:
     void setClampRange (double minVal, double maxVal);
     void setShowPrefix (bool shouldShow);
     void setUiScale (float newScale);
+    void setUseLRPrefix (bool shouldUse) { useLRPrefix = shouldUse; repaint(); }
 
     juce::String getParameterID() const { return parameterID; }
     double getCurrentValue() const noexcept { return currentValue; }
@@ -49,6 +50,7 @@ private:
     double clampMax = 0.0;
     bool   hasClamp = false;
     bool   showPrefix = true;
+    bool   useLRPrefix = false;
 
     bool hovered = false;
     bool editing = false;

@@ -722,6 +722,39 @@ void SvarogLookAndFeel::drawLinearSlider (juce::Graphics& g,
             g.fillRect (wellBounds.withHeight (shadowHeight + 1.0f));
         }
 
+        // 1.5. Centre-to-thumb fill (Pan slider) - Transparent Tint
+        {
+            float centreX = wellBounds.getCentreX();
+            float fillX = juce::jmin (centreX, fillRight);
+            float fillW = std::abs (fillRight - centreX);
+
+            if (fillW > 0.5f)
+            {
+                juce::Graphics::ScopedSaveState save (g);
+                auto fillBounds = wellBounds.reduced (1.5f, 1.5f);
+                float innerRadius = juce::jmax (0.0f, cornerRadius - 1.5f);
+
+                juce::Path fillClip;
+                fillClip.addRoundedRectangle (fillX, fillBounds.getY(), fillW,
+                                               fillBounds.getHeight(), innerRadius, innerRadius,
+                                               true, true, true, true);
+                g.reduceClipRegion (fillClip, {});
+
+                const auto idleRed  = juce::Colour (0xff8a3535);
+                const auto hoverRed = Theme::accentRedBright;
+                const auto baseRed  = idleRed.interpolatedWith (hoverRed, effectiveAlpha);
+
+                // Use a much lower alpha to make it a subtle tint.
+                // We slightly increase the alpha when hovering/dragging so it feels responsive.
+                const float tintAlpha = 0.58f + (0.04f * effectiveAlpha);
+                const auto tintColor = baseRed.withAlpha (tintAlpha);
+
+                // Simple flat fill with the transparent tint
+                g.setColour (tintColor);
+                g.fillRect (wellBounds);
+            }
+        }
+
         // 2. Circle thumb
         {
             const auto idleRed  = juce::Colour (0xff8a3535);

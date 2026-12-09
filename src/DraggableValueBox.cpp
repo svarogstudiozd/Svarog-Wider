@@ -92,10 +92,23 @@ void DraggableValueBox::parameterChanged (const juce::String& id, float)
 juce::String DraggableValueBox::formatDisplay() const
 {
     juce::String valueStr;
-    if (range.interval >= 1.0f)
-        valueStr = juce::String (juce::roundToInt (currentValue));
+    
+    if (useLRPrefix)
+    {
+        // Pan slider: format as absolute value and add L/R
+        if (std::abs(currentValue) < 0.05)
+            valueStr = "C"; // Optional: show C for Center
+        else
+            valueStr = (currentValue < 0 ? "L " : "R ") + juce::String (std::abs(currentValue), 1);
+    }
     else
-        valueStr = juce::String (currentValue, 1);
+    {
+        // Standard formatting for other parameters
+        if (range.interval >= 1.0f)
+            valueStr = juce::String (juce::roundToInt (currentValue));
+        else
+            valueStr = juce::String (currentValue, 1);
+    }
 
     return (showPrefix && prefix.isNotEmpty() ? prefix + ": " : juce::String())
          + valueStr
@@ -104,6 +117,9 @@ juce::String DraggableValueBox::formatDisplay() const
 
 juce::String DraggableValueBox::formatEditValue() const
 {
+    if (useLRPrefix)
+        return juce::String (std::abs(currentValue), 1);
+
     if (range.interval >= 1.0f)
         return juce::String (juce::roundToInt (currentValue));
     return juce::String (currentValue, 1);
@@ -139,7 +155,26 @@ void DraggableValueBox::finishEditing (bool commit)
         if (suffix.isNotEmpty() && text.endsWithIgnoreCase (suffix))
             text = text.dropLastCharacters (suffix.length()).trim();
 
-        const float newValue = text.getFloatValue();
+        float newValue = 0.0f;
+
+        if (useLRPrefix)
+        {
+            // Check if they typed L or R at the start
+            if (text.startsWithIgnoreCase ("L"))
+                newValue = -std::abs (text.substring (1).getFloatValue());
+            else if (text.startsWithIgnoreCase ("R"))
+                newValue = std::abs (text.substring (1).getFloatValue());
+            else if (text.startsWithIgnoreCase ("C"))
+                newValue = 0.0f;
+            else
+                newValue = text.getFloatValue(); // Fallback for raw numbers
+        }
+        else
+        {
+            newValue = text.getFloatValue();
+        }
+
+        // We need to change the old 'const float newValue = ...' line below to just 'const float clamped'
         const float clamped = (float) clampedValue (newValue);
         const float norm = range.convertTo0to1 (clamped);
 

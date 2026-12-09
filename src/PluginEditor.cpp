@@ -933,6 +933,7 @@ SvarogWiderAudioProcessorEditor::SvarogWiderAudioProcessorEditor (SvarogWiderAud
         cc.panValueBox = std::make_unique<DraggableValueBox> (
             audioProcessor.apvts, SvarogWiderAudioProcessor::copyPanId (id), "", "", 0.0);
         cc.panValueBox->setShowPrefix (false);
+        cc.panValueBox->setUseLRPrefix (true); // <--- ADD THIS LINE
         addAndMakeVisible (*cc.panValueBox);
 
         // Delay
