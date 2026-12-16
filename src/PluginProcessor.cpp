@@ -37,24 +37,7 @@ SvarogWiderAudioProcessor::createParameterLayout()
         float defaultPan    = 0.0f;
         float defaultVolume = 0.0f;
 
-        if (i == 1)
-        {
-            defaultOn     = true;
-            defaultDelay  = 20.0f;
-            defaultDetune = 9.0f;
-            defaultSpeed  = 0.7f;
-            defaultDepth  = 20.0f;
-            defaultPan    = -100.0f;
-        }
-        else if (i == 2)
-        {
-            defaultOn     = true;
-            defaultDelay  = 25.0f;
-            defaultDetune = -9.0f;
-            defaultSpeed  = 0.9f;
-            defaultDepth  = -20.0f;
-            defaultPan    = 100.0f;
-        }
+
         // Voices 3 and 4 use the neutral defaults above (off, 0, etc.)
 
         params.push_back (std::make_unique<juce::AudioParameterBool> (

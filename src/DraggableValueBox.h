@@ -31,6 +31,7 @@ public:
     void setShowPrefix (bool shouldShow);
     void setUiScale (float newScale);
     void setUseLRPrefix (bool shouldUse) { useLRPrefix = shouldUse; repaint(); }
+    void setDrawBackground (bool shouldDraw) { drawBackground = shouldDraw; repaint(); }
 
     juce::String getParameterID() const { return parameterID; }
     double getCurrentValue() const noexcept { return currentValue; }
@@ -51,6 +52,7 @@ private:
     bool   hasClamp = false;
     bool   showPrefix = true;
     bool   useLRPrefix = false;
+    bool   drawBackground = true;
 
     bool hovered = false;
     bool editing = false;

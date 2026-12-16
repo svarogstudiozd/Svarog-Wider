@@ -95,11 +95,11 @@ juce::String DraggableValueBox::formatDisplay() const
     
     if (useLRPrefix)
     {
-        // Pan slider: format as absolute value and add L/R
-        if (std::abs(currentValue) < 0.05)
-            valueStr = "C"; // Optional: show C for Center
+        // Pan slider: show sign (- for left, + for right) and absolute value
+        if (std::abs (currentValue) < 0.05)
+            valueStr = juce::String (0.0, 1);
         else
-            valueStr = (currentValue < 0 ? "L " : "R ") + juce::String (std::abs(currentValue), 1);
+            valueStr = (currentValue < 0.0 ? "-" : "+") + juce::String (std::abs (currentValue), 1);
     }
     else
     {
@@ -209,33 +209,23 @@ void DraggableValueBox::textEditorEscapeKeyPressed (juce::TextEditor&)
 
 void DraggableValueBox::paint (juce::Graphics& g)
 {
-    auto bounds = getLocalBounds().toFloat();
     const bool enabled = isEnabled();
+    auto bounds = getLocalBounds().toFloat();
 
-    auto* lf = dynamic_cast<SvarogLookAndFeel*> (&getLookAndFeel());
-
-    juce::Colour fill = Theme::surfaceRaised.darker (0.35f);
-    if (! enabled)         fill = fill.darker (0.35f);
-    else if (hovered)      fill = fill.brighter (0.05f);
-
-    if (lf != nullptr)
+    // Flat dark background (optional per value box)
+    if (drawBackground)
     {
-        lf->drawRecessedControl (g, bounds, fill);
+        juce::Colour bg = Theme::surfaceBase.darker (0.2f);
+        if (! enabled)      bg = bg.darker (0.25f);
+        else if (hovered)   bg = Theme::surfaceRaised.darker (0.45f);
 
-        juce::Graphics::ScopedSaveState save (g);
-        juce::Path clip;
-        clip.addRoundedRectangle (bounds, Radius::control);
-        g.reduceClipRegion (clip, {});
-        juce::ColourGradient dim (
-            juce::Colours::black.withAlpha (0.50f), bounds.getX(), bounds.getBottom(),
-            juce::Colours::black.withAlpha (0.0f), bounds.getX(), bounds.getBottom() - 3.0f, false);
-        g.setGradientFill (dim);
-        g.fillRect (juce::Rectangle<float> (bounds.getX(), bounds.getBottom() - 3.0f,
-                                            bounds.getWidth(), 3.0f));
+        g.setColour (bg);
+        g.fillRoundedRectangle (bounds, Radius::control);
     }
-    else
+    else if (hovered && enabled)
     {
-        g.setColour (fill);
+        // Optional subtle hover highlight on transparent boxes
+        g.setColour (Theme::surfaceRaised.withAlpha (0.55f));
         g.fillRoundedRectangle (bounds, Radius::control);
     }
 

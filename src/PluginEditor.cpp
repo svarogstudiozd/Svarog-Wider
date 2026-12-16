@@ -917,9 +917,18 @@ SvarogWiderAudioProcessorEditor::SvarogWiderAudioProcessorEditor (SvarogWiderAud
         cc.volumeAttachment = std::make_unique<SliderAttachment> (
             audioProcessor.apvts, SvarogWiderAudioProcessor::copyVolumeId (id), cc.volumeKnob);
 
+
         // Pan
-        styleSmallLabel (cc.panLabel, "Pan");
-        addAndMakeVisible (cc.panLabel);
+
+                // Pan
+        styleSmallLabel (cc.panL, "L");
+        addAndMakeVisible (cc.panL);
+
+        styleSmallLabel (cc.panR, "R");
+        addAndMakeVisible (cc.panR);
+
+        cc.panL.setJustificationType (juce::Justification::centredLeft);
+        cc.panR.setJustificationType (juce::Justification::centredRight);
 
         cc.panSlider.setSliderStyle (juce::Slider::LinearBar);
         cc.panSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -933,7 +942,8 @@ SvarogWiderAudioProcessorEditor::SvarogWiderAudioProcessorEditor (SvarogWiderAud
         cc.panValueBox = std::make_unique<DraggableValueBox> (
             audioProcessor.apvts, SvarogWiderAudioProcessor::copyPanId (id), "", "", 0.0);
         cc.panValueBox->setShowPrefix (false);
-        cc.panValueBox->setUseLRPrefix (true); // <--- ADD THIS LINE
+        cc.panValueBox->setUseLRPrefix (true);
+        cc.panValueBox->setDrawBackground (false);
         addAndMakeVisible (*cc.panValueBox);
 
         // Delay
@@ -951,6 +961,7 @@ SvarogWiderAudioProcessorEditor::SvarogWiderAudioProcessorEditor (SvarogWiderAud
         cc.delayValueBox = std::make_unique<DraggableValueBox> (
             audioProcessor.apvts, SvarogWiderAudioProcessor::copyDelayId (id), "", "ms", 15.0);
         cc.delayValueBox->setShowPrefix (false);
+        cc.delayValueBox->setDrawBackground (false);
         addAndMakeVisible (*cc.delayValueBox);
 
         // LFO
@@ -1076,9 +1087,10 @@ void SvarogWiderAudioProcessorEditor::resized()
     for (int i = 0; i < SvarogWiderAudioProcessor::kNumCopies; ++i)
     {
         auto& cc = copyControls[i];
+        cc.panL.setFont (juce::Font (juce::FontOptions (SvarogLookAndFeel::getInterRegular()).withHeight (smallLabelH)));
+        cc.panR.setFont (juce::Font (juce::FontOptions (SvarogLookAndFeel::getInterRegular()).withHeight (smallLabelH)));
         cc.headerLabel.setFont (juce::Font (juce::FontOptions (SvarogLookAndFeel::getInterBold()).withHeight (headerFontH)));
         cc.volumeLabel.setFont (juce::Font (juce::FontOptions (SvarogLookAndFeel::getInterBold()).withHeight (knobLabelH)));
-        cc.panLabel.setFont (juce::Font (juce::FontOptions (SvarogLookAndFeel::getInterRegular()).withHeight (smallLabelH)));
         cc.delayLabel.setFont (juce::Font (juce::FontOptions (SvarogLookAndFeel::getInterRegular()).withHeight (smallLabelH)));
         cc.detuneLabel.setFont (juce::Font (juce::FontOptions (SvarogLookAndFeel::getInterRegular()).withHeight (smallLabelH)));
         cc.speedLabel.setFont (juce::Font (juce::FontOptions (SvarogLookAndFeel::getInterRegular()).withHeight (smallLabelH)));
@@ -1189,8 +1201,11 @@ void SvarogWiderAudioProcessorEditor::resized()
 
         {
             auto r = row (boxH);
-            cc.panLabel.setBounds (r.removeFromLeft (labelW));
-            cc.panValueBox->setBounds (r.removeFromRight (boxWidth));
+            const int lrW = juce::jmax (scaled (20), scaled (22));
+
+            cc.panL.setBounds (r.removeFromLeft (lrW));
+            cc.panR.setBounds (r.removeFromRight (lrW));
+            cc.panValueBox->setBounds (r);
             cc.panSlider.setBounds (row (trackH).expanded (scaled (6), 0));
         }
 

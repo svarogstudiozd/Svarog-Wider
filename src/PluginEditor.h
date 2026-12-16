@@ -345,7 +345,8 @@ private:
         juce::Label volumeLabel;
 
         DraggingSlider   panSlider;
-        juce::Label      panLabel;
+        juce::Label      panL;
+        juce::Label      panR;
         std::unique_ptr<DraggableValueBox> panValueBox;
 
         DraggingSlider   delaySlider;
