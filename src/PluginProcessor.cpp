@@ -38,7 +38,7 @@ SvarogWiderAudioProcessor::createParameterLayout()
         float defaultVolume = 0.0f;
 
 
-        // Voices 3 and 4 use the neutral defaults above (off, 0, etc.)
+        // Voices 3 and 4 use the neutral defaults above (off, 0, etc.) 
 
         params.push_back (std::make_unique<juce::AudioParameterBool> (
             juce::ParameterID { copyOnId (i), 1 }, "Voice " + suffix + " On", defaultOn));
